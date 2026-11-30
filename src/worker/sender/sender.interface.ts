@@ -6,9 +6,10 @@ export interface ResultadoEnvio {
   canal: string;
   mensagemId?: string;
   erro?: string;
+  totalItens?: number;
 }
 
 export interface EnviadorAlerta {
   canal: string;
-  enviar(pendente: IValidade): Promise<ResultadoEnvio>;
+  enviar(pendente: IValidade[]): Promise<ResultadoEnvio>;
 }

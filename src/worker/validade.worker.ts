@@ -1,68 +1,101 @@
 // src/worker/validade.worker.ts
-import { ValidadeModel } from '../models/Validade.js';
+import { isValidObjectId } from 'mongoose';
 import { buscarAlertasPendentes } from '../validade-lifecycle/orquestrador/camada3-alertas.js';
 import { calcularStatusValidade } from '../validade-lifecycle/calculo/calculo.js';
-import { isValidObjectId } from 'mongoose';
-import { AppError } from '../erros/app-error.js';
+import type { IValidade } from '../types/validade.types.js';
 import type { EnviadorAlerta } from './sender/sender.interface.js';
-import { workerLogger } from './logger.js';
 import { confirmarEnvioAlertaService } from '../services/validade.worker.service.js';
+import { workerLogger } from './logger.js';
 
 export interface ResultadoRodada {
-    total: number;
-    enviados: number;
-    falhas: number;
-    pulados: number;
-    data_referencia: string;
+  total: number;
+  enviados: number;
+  falhas: number;
+  pulados: number;
+  data_referencia: string;
 }
 
 export async function rodarCicloAlertas(sender: EnviadorAlerta): Promise<ResultadoRodada> {
-    const { pendentes, data_referencia } = await buscarAlertasPendentes();
+  const { pendentes, data_referencia } = await buscarAlertasPendentes();
 
-    let enviados = 0;
-    let falhas = 0;
-    let pulados = 0;
+  if (pendentes.length === 0) {
+    workerLogger.info('CICLO_SEM_PENDENCIAS', { data_referencia });
+    return { total: 0, enviados: 0, falhas: 0, pulados: 0, data_referencia };
+  }
 
-    for (const pendente of pendentes) {
-        try {
-             if (!isValidObjectId(pendente._id)) {
-                throw new AppError('ID da validade inválido.', 400, 'ID_INVALIDO');
-            }
-            
-            const statusReal = calcularStatusValidade(
-                pendente.data.data_iso,
-                pendente.alerta.dias_antecedencia
-            );
+  const itensValidos: IValidade[] = [];
+  let pulados = 0;
 
-            if (statusReal !== 'alerta') {
-                pulados++;
-                workerLogger.info('PULADO_STATUS_MUDOU', {
-                    id: String(pendente._id),
-                    produto: pendente.produto,
-                    statusReal,
-                });
-                continue;
-            }
-
-            const resultado = await sender.enviar(pendente);
-            if (!resultado.sucesso) {
-                falhas++;
-                workerLogger.erro('FALHA_ENVIO', { id: String(pendente._id), erro: resultado.erro });
-                continue;
-            }          
-
-            // ✅ Agora usa o MESMO serviço do controller, não duplica regra
-            await confirmarEnvioAlertaService(String(pendente._id));
-            enviados++;
-        } catch (erro: any) {
-            falhas++;
-            workerLogger.erro('ERRO_ITEM', {
-                id: String(pendente._id),
-                erro: erro?.message ?? String(erro),
-                codigo: erro?.codigo,
-            });
-        }
+  // 1. Pré-validação estrita de cada candidato
+  for (const item of pendentes) {
+    if (!isValidObjectId(item._id)) {
+      pulados++;
+      workerLogger.erro('ID_INVALIDO', { id: String(item._id) });
+      continue;
     }
 
-    return { total: pendentes.length, enviados, falhas, pulados, data_referencia };
+    const statusReal = calcularStatusValidade(
+      item.data.data_iso,
+      item.alerta.dias_antecedencia
+    );
+
+    if (statusReal !== 'alerta') {
+      pulados++;
+      workerLogger.info('PULADO_STATUS_MUDOU', {
+        id: String(item._id),
+        produto: item.produto,
+        statusReal,
+      });
+      continue;
+    }
+
+    itensValidos.push(item);
+  }
+
+  if (itensValidos.length === 0) {
+    return { total: pendentes.length, enviados: 0, falhas: 0, pulados, data_referencia };
+  }
+
+  // 2. Disparo consolidado (WhatsApp ou Log)
+  const resultadoEnvio = await sender.enviar(itensValidos);
+
+  if (!resultadoEnvio.sucesso) {
+    workerLogger.erro('FALHA_ENVIO_BOLETIM', {
+      canal: sender.canal,
+      erro: resultadoEnvio.erro,
+      totalItens: itensValidos.length,
+    });
+    return {
+      total: pendentes.length,
+      enviados: 0,
+      falhas: itensValidos.length,
+      pulados,
+      data_referencia,
+    };
+  }
+
+  // 3. Confirmação individual de cada lote enviado (idempotência no MongoDB)
+  let enviados = 0;
+  let falhasConfirmacao = 0;
+
+  for (const item of itensValidos) {
+    try {
+      await confirmarEnvioAlertaService(String(item._id));
+      enviados++;
+    } catch (erro: any) {
+      falhasConfirmacao++;
+      workerLogger.erro('ERRO_CONFIRMAR_ITEM', {
+        id: String(item._id),
+        erro: erro?.message ?? String(erro),
+      });
+    }
+  }
+
+  return {
+    total: pendentes.length,
+    enviados,
+    falhas: falhasConfirmacao,
+    pulados,
+    data_referencia,
+  };
 }
