@@ -40,19 +40,29 @@ services:
     restart: always
     depends_on:
       - mongo
+    env_file:
+      - .env
     environment:
       NODE_ENV: production
       TZ: America/Sao_Paulo
       MONGODB_URI: ${MONGODB_URI}
       GROQ_API_KEY: ${GROQ_API_KEY}
       WORKER_LOG_DIR: /app/logs
-      HORA_ENVIO: 6
-      MINUTO_ENVIO: 0
+      SENDER_TIPO: ${SENDER_TIPO:-whatsapp}
+      HORA_ENVIO: ${HORA_ENVIO:-07}
+      MINUTO_ENVIO: ${MINUTO_ENVIO:-30}
+      WHATSAPP_API_URL: ${WHATSAPP_API_URL:-https://graph.facebook.com/v21.0}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID}
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN}
+      WHATSAPP_DESTINATARIO: ${WHATSAPP_DESTINATARIO}
+      WHATSAPP_NOME_DESTINATARIO: ${WHATSAPP_NOME_DESTINATARIO:-Demetrio}
+      WHATSAPP_TEMPLATE_NAME: ${WHATSAPP_TEMPLATE_NAME:-boletim_validade_diario}
     command: ["node", "dist/worker/index.js"]
     volumes:
       - ./logs:/app/logs
     networks:
       - validade-network
+
 
 volumes:
   mongodata:
