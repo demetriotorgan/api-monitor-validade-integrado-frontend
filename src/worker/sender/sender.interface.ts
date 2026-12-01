@@ -12,4 +12,5 @@ export interface ResultadoEnvio {
 export interface EnviadorAlerta {
   canal: string;
   enviar(pendente: IValidade[]): Promise<ResultadoEnvio>;
+  enviarAvisoFalha?(dataReferencia: string): Promise<boolean>;
 }

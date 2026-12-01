@@ -51,7 +51,7 @@ export interface IValidade {
   validade: StatusValidade;
   criadoEm?: Date | string;
   atualizadoEm?: Date | string;
-
+   venceHoje?: boolean;
 }
 
 export interface IValidadeCreationPayload

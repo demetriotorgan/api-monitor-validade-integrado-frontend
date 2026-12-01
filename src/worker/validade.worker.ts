@@ -65,6 +65,18 @@ export async function rodarCicloAlertas(sender: EnviadorAlerta): Promise<Resulta
       erro: resultadoEnvio.erro,
       totalItens: itensValidos.length,
     });
+
+    // Fallback: 1 tentativa só, sem loop, sem jogar erro
+    // Se o sender não souber fazer (ex: Log), pula silenciosamente
+    if (sender.enviarAvisoFalha) {
+      const avisoEnviado = await sender.enviarAvisoFalha(data_referencia);
+      workerLogger.info('FALLBACK_TENTADO', {
+        canal: sender.canal,
+        avisoEnviado,
+        data_referencia,
+      });
+    };
+
     return {
       total: pendentes.length,
       enviados: 0,
@@ -89,7 +101,7 @@ export async function rodarCicloAlertas(sender: EnviadorAlerta): Promise<Resulta
         erro: erro?.message ?? String(erro),
       });
     }
-  }
+  };
 
   return {
     total: pendentes.length,

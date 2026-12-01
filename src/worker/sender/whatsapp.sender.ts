@@ -1,10 +1,12 @@
-// src/worker/sender/whatsapp.sender.ts
-import axios, { type AxiosInstance } from 'axios';
-import { differenceInCalendarDays, parseISO, format } from 'date-fns';
+import type { AxiosInstance } from 'axios';
 import type { IValidade } from '../../types/validade.types.js';
 import type { EnviadorAlerta, ResultadoEnvio } from './sender.interface.js';
-import { obterHojeBrasilia } from '../../validade-lifecycle/tempo/tempo.js';
 import { workerLogger } from '../logger.js';
+import { criarWhatsAppClient } from './whatsapp/whatsapp.client.js';
+import { extrairErroMeta } from './whatsapp/whatsapp-error.util.js';
+import { classificarEFormatarBoletim } from './whatsapp/whatsapp-formatter.util.js';
+import { montarPayloadBoletimMeta } from './whatsapp/whatsapp-payload.builder.js';
+import { montarPayloadAvisoFalhaMeta } from './whatsapp/whatsapp-fallback-payload.builder.js';
 
 export class WhatsAppSender implements EnviadorAlerta {
   readonly canal = 'whatsapp-meta';
@@ -12,28 +14,19 @@ export class WhatsAppSender implements EnviadorAlerta {
   private readonly destinatario: string;
   private readonly nomeDestinatario: string;
   private readonly templateName: string;
+  private readonly templateFalhaName: string;
 
-  constructor() {
-    const apiUrl = process.env.WHATSAPP_API_URL || 'https://graph.facebook.com/v21.0';
-    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-    const token = process.env.WHATSAPP_TOKEN;
-
-    if (!phoneNumberId || !token) {
-      throw new Error('WHATSAPP_PHONE_NUMBER_ID e WHATSAPP_TOKEN são obrigatórios no .env');
-    }
-
+  constructor(clientHttp?: AxiosInstance) {
     this.destinatario = process.env.WHATSAPP_DESTINATARIO || '5544991585432';
     this.nomeDestinatario = process.env.WHATSAPP_NOME_DESTINATARIO || 'Demetrio';
     this.templateName = process.env.WHATSAPP_TEMPLATE_NAME || 'boletim_validade_diario';
 
-    this.http = axios.create({
-      baseURL: `${apiUrl}/${phoneNumberId}`,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      timeout: 15000,
-    });
+    // Permite injeção de client (testes) ou instancia o client padrão validado
+    this.http = clientHttp ?? criarWhatsAppClient();
+
+    //fallback
+    this.templateFalhaName = process.env.WHATSAPP_TEMPLATE_FALHA || 'aviso_boletim_indisponivel';
+    this.http = clientHttp ?? criarWhatsAppClient();
   }
 
   async enviar(pendentes: IValidade[]): Promise<ResultadoEnvio> {
@@ -42,37 +35,31 @@ export class WhatsAppSender implements EnviadorAlerta {
     }
 
     try {
-      const textoResumo = this.montarTextoResumo(pendentes);
+      // 1. Classificação 5+5+Excedente e sanitização visual
+      const { venceHoje, emAlerta, totalVenceHoje, totalEmAlerta } =
+        classificarEFormatarBoletim(pendentes);
 
-      const payload = {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: this.destinatario,
-        type: 'template',
-        template: {
-          name: this.templateName,
-          language: { code: 'pt_BR' },
-          components: [
-            {
-              type: 'body',
-              parameters: [
-                { type: 'text', text: this.nomeDestinatario },
-                { type: 'text', text: textoResumo },
-              ],
-            },
-          ],
-        },
-      };
+      // 2. Montagem do payload de template exigido pela Meta
+      const payload = montarPayloadBoletimMeta({
+        destinatario: this.destinatario,
+        nomeDestinatario: this.nomeDestinatario,
+        templateName: this.templateName,
+        venceHoje,
+        emAlerta,
+      });
 
+      // 3. Disparo unificado via Graph API
       const { data } = await this.http.post('/messages', payload);
-
       const mensagemId = data?.messages?.[0]?.id;
 
+      // 4. Registro de sucesso com contadores de conferência
       workerLogger.info('WHATSAPP_ENVIO_SUCESSO', {
         canal: this.canal,
         mensagemId,
         destinatario: this.destinatario,
         totalItens: pendentes.length,
+        totalVenceHoje,
+        totalEmAlerta,
       });
 
       return {
@@ -82,17 +69,14 @@ export class WhatsAppSender implements EnviadorAlerta {
         totalItens: pendentes.length,
       };
     } catch (erro: any) {
-      const detalhesErro =
-        erro?.response?.data?.error?.error_data?.details ||
-        erro?.response?.data?.error?.message ||
-        erro?.message ||
-        'Erro desconhecido ao chamar WhatsApp API';
+      // 5. Normalização defensiva do erro da Meta
+      const { mensagem: detalhesErro, statusHttp } = extrairErroMeta(erro);
 
       workerLogger.erro('WHATSAPP_ENVIO_FALHA', {
         canal: this.canal,
         destinatario: this.destinatario,
         erro: detalhesErro,
-        statusHttp: erro?.response?.status,
+        statusHttp,
       });
 
       return {
@@ -104,38 +88,39 @@ export class WhatsAppSender implements EnviadorAlerta {
     }
   }
 
-  private montarTextoResumo(pendentes: IValidade[]): string {
-    const hoje = obterHojeBrasilia();
-    const limiteItens = 10;
-    const selecionados = pendentes.slice(0, limiteItens);
-
-    const itensFormatados = selecionados.map((item) => {
-      // 1. Extração segura do nome
-      const nomeBruto =
-        typeof item.produto === 'object' && item.produto !== null && 'nome' in item.produto
-          ? (item.produto as any).nome
-          : String(item.produto);
-
-      // 2. Sanitização defensiva contra erro de newline/espaço da Meta
-      const nomeSanitizado = nomeBruto.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
-
-      // 3. Formatação da data e dias restantes
-      const dataIso = item.data.data_iso;
-      const dataFormatada = format(parseISO(dataIso), 'dd/MM');
-      const diasRestantes = differenceInCalendarDays(parseISO(dataIso), hoje);
-      const textoDias = diasRestantes <= 0 ? 'hoje' : `${diasRestantes}d`;
-
-      return `🔹 ${nomeSanitizado} (${dataFormatada} - ${textoDias})`;
+  async enviarAvisoFalha(dataReferencia: string): Promise<boolean> {
+  try {
+    const payload = montarPayloadAvisoFalhaMeta({
+      destinatario: this.destinatario,
+      nomeDestinatario: this.nomeDestinatario,
+      templateName: this.templateFalhaName,
+      dataReferencia,
     });
 
-    let textoFinal = itensFormatados.join(' | ');
+    const { data } = await this.http.post('/messages', payload);
+    const mensagemId = data?.messages?.[0]?.id;
 
-    // 4. Se houver mais que o limite, avisa o excedente
-    if (pendentes.length > limiteItens) {
-      const excedente = pendentes.length - limiteItens;
-      textoFinal += ` | ⚠️ (+${excedente} outros lotes no painel)`;
-    }
+    workerLogger.info('WHATSAPP_AVISO_FALHA_ENVIADO', {
+      canal: this.canal,
+      mensagemId,
+      destinatario: this.destinatario,
+      dataReferencia,
+    });
 
-    return textoFinal;
+    return true;
+  } catch (erro: any) {
+    // À prova de falha: nunca joga erro pra cima, senão quebra o worker
+    const { mensagem: detalhesErro, statusHttp } = extrairErroMeta(erro);
+
+    workerLogger.erro('WHATSAPP_AVISO_FALHA_FALHOU', {
+      canal: this.canal,
+      destinatario: this.destinatario,
+      erro: detalhesErro,
+      statusHttp,
+      dataReferencia,
+    });
+
+    return false;
   }
+}
 }
