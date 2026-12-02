@@ -53,11 +53,11 @@ export function formatarSecao(
   const selecionados = lista.slice(0, limite);
   const itensFormatados = selecionados.map(formatarItemValidade);
 
-  let textoFinal = itensFormatados.join(' | ');
+  let textoFinal = itensFormatados.join('\n');
 
   if (lista.length > limite) {
     const excedente = lista.length - limite;
-    textoFinal += ` | ⚠️ +${excedente} ${textoExcedente}`;
+    textoFinal += `\n⚠️ +${excedente} ${textoExcedente}`;
   }
 
   return textoFinal;
