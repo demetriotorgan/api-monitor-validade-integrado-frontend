@@ -92,12 +92,19 @@ export function formatarValidadeComStatus(validade: IValidade): IValidadeComStat
     ? validade.validade
     : calcularStatusValidade(validade.data.data_iso, validade.alerta.dias_antecedencia);
 
+   // Calcula UMA vez. Em encerrado, não calcula (preserva o short-circuit atual).
+  const diasRestantes = ehHistoricoCongelado
+    ? undefined
+    : calcularDiasRestantes(validade.data.data_iso);
+
+  // console.log('Dias restantes:', diasRestantes);
+
   // VENCE_HOJE é calculado na hora, não é salvo no banco.
   // Encerrado nunca é vence hoje.
-  const venceHoje: boolean = validade.validade !== 'encerrado' && calcularDiasRestantes(validade.data.data_iso) === 0;
+  const venceHoje: boolean = validade.validade !== 'encerrado' && diasRestantes === 0;
     
 
-  return {
+  const resultado: IValidadeComStatus = {
     ...validade,
     validade: validadeCalculada,
     dentro_do_periodo_alerta: calcularDentroDoPeriodoAlerta(validade),
@@ -107,4 +114,11 @@ export function formatarValidadeComStatus(validade: IValidade): IValidadeComStat
     ),
     venceHoje
   };
+
+  // Só expõe dias_restantes para status editáveis (espera/alerta).
+  // vencido ficaria negativo e encerrado ficaria congelado — ambos enganosos.
+  if (validadeCalculada === 'espera' || validadeCalculada === 'alerta') {
+    resultado.dias_restantes = diasRestantes;
+  }
+  return resultado
 };

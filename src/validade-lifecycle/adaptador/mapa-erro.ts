@@ -12,11 +12,11 @@ const MAPA_STATUS: Record<string, number> = {
   DUPLICATA: 409,
   PRODUTO_INVALIDO: 400,
   TRANSICAO_PROIBIDA: 400,
-  JA_ENCERRADO: 400,
-  JA_VENCIDO: 400,
+  JA_ENCERRADO: 409,
+  JA_VENCIDO: 409,
 };
 
 export function decisaoParaErro(codigo: string, motivo: string): ErroEdicao {
   const status = MAPA_STATUS[codigo] ?? 400;
-  return new ErroEdicao(motivo, status);
+  return new ErroEdicao(motivo, status,codigo);
 }

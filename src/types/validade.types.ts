@@ -74,5 +74,6 @@ export interface IValidadeComStatus extends IValidade {
   dentro_do_periodo_alerta: boolean;
   data_inicio_alerta: string; // RF-19: YYYY-MM-DD
   venceHoje?:boolean;
+   dias_restantes?: number;
 }
 
