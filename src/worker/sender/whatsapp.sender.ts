@@ -7,6 +7,7 @@ import { extrairErroMeta } from './whatsapp/whatsapp-error.util.js';
 import { classificarEFormatarBoletim } from './whatsapp/whatsapp-formatter.util.js';
 import { montarPayloadBoletimMeta } from './whatsapp/whatsapp-payload.builder.js';
 import { montarPayloadAvisoFalhaMeta } from './whatsapp/whatsapp-fallback-payload.builder.js';
+import { format, parseISO } from 'date-fns';
 
 export class WhatsAppSender implements EnviadorAlerta {
   readonly canal = 'whatsapp-meta';
@@ -89,12 +90,14 @@ export class WhatsAppSender implements EnviadorAlerta {
   }
 
   async enviarAvisoFalha(dataReferencia: string): Promise<boolean> {
+    
   try {
+    const dataFormatada = format(parseISO(dataReferencia), 'dd/MM/yyyy');
     const payload = montarPayloadAvisoFalhaMeta({
       destinatario: this.destinatario,
       nomeDestinatario: this.nomeDestinatario,
       templateName: this.templateFalhaName,
-      dataReferencia,
+      dataReferencia: dataFormatada
     });
 
     const { data } = await this.http.post('/messages', payload);

@@ -57,7 +57,7 @@ export function formatarSecao(
 
   if (lista.length > limite) {
     const excedente = lista.length - limite;
-    textoFinal += `\n⚠️ +${excedente} ${textoExcedente}`;
+    textoFinal += ` | ⚠️ +${excedente} ${textoExcedente}`;
   }
 
   return textoFinal;

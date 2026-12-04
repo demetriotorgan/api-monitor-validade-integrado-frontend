@@ -4,7 +4,7 @@ export interface ParametrosPayloadAvisoFalha {
   destinatario: string;
   nomeDestinatario: string;
   templateName: string;
-  dataReferencia: string; // já formatada: "01/12/2026"
+  dataReferencia: string; // recebe data.iso
   codigoIdioma?: string;
 }
 
