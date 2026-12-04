@@ -34,7 +34,7 @@ export function formatarItemValidade(item: IValidade): string {
   const nomeSanitizado = sanitizarNomeProduto(item.produto);
   const dataFormatada = format(parseISO(item.data.data_iso), 'dd/MM');
 
-  return `• ${nomeSanitizado} (${dataFormatada})`;
+  return `${nomeSanitizado} (${dataFormatada})`;
 }
 
 /**
@@ -53,7 +53,7 @@ export function formatarSecao(
   const selecionados = lista.slice(0, limite);
   const itensFormatados = selecionados.map(formatarItemValidade);
 
-  let textoFinal = itensFormatados.join('\n');
+  let textoFinal = itensFormatados.join(' | ');
 
   if (lista.length > limite) {
     const excedente = lista.length - limite;
