@@ -59,4 +59,5 @@ export async function confirmarEnvioAlerta(req: Request, res: Response, next: Ne
     if (erro instanceof AppError) return next(erro);
     next(new AppError('Erro interno ao confirmar envio de alerta.', 500, 'ERRO_CONFIRMAR_ENVIO'));
   }
-}
+};
+

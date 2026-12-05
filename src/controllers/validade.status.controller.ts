@@ -9,6 +9,7 @@ import { AppError } from '../erros/app-error.js';
 import { StatusValidade } from '../types/status.type.js';
 import { obterHojeBrasilia } from '../validade-lifecycle/tempo/tempo.js';
 import { formatarValidadeComStatus } from '../utils/validade.utils.js';
+import { Types } from 'mongoose';
 
 
 /**
@@ -199,5 +200,66 @@ export async function limparTodasValidades(req: Request, res: Response): Promise
       sucesso: false,
       mensagem: 'Erro interno ao limpar registros de validade.',
     });
+  }
+};
+
+export async function limparUltimoEnvio(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const idParam = req.params.id;
+    const id = Array.isArray(idParam) ? idParam[0] : idParam;
+
+    if (!Types.ObjectId.isValid(id)) {
+      res.status(400).json({ erro: 'ID de validade inválido.' });
+      return;
+    }
+
+    const registro = await ValidadeModel.findById(id).select('validade');
+
+    if (!registro) {
+      res.status(404).json({ erro: 'Registro de validade não encontrado.' });
+      return;
+    }
+
+    // O projeto define registros vencidos como imutáveis para auditoria.
+    if (registro.validade === 'vencido') {
+      res.status(409).json({
+        erro: 'Não é permitido alterar um registro vencido.',
+      });
+      return;
+    }
+
+    const atualizado = await ValidadeModel.findOneAndUpdate(
+      {
+        _id: id,
+        validade: { $ne: 'vencido' },
+      },
+      {
+        $unset: { 'alerta.ultimo_envio_em': 1 },
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
+
+    // Proteção caso o registro tenha sido marcado como vencido
+    // entre a consulta inicial e a atualização.
+    if (!atualizado) {
+      res.status(409).json({
+        erro: 'O registro não pôde ser alterado.',
+      });
+      return;
+    }
+
+    res.status(200).json({
+      mensagem: 'Último envio removido.',
+      registro: atualizado,
+    });
+  } catch (erro) {
+    next(erro);
   }
 }
